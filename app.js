@@ -5626,75 +5626,54 @@ function correctionCardPages(cards){
   if(cur.length)pages.push(cur);
   return pages;
 }
-function correctionCardDocument(cards){
+// v2.106: 列印預覽直接顯示在網站內（全螢幕），由網站本身的頁面列印。
+// 不再另開 about:blank 新視窗：iPad Safari 與主畫面捷徑在那種視窗中按列印常沒有反應，也可能被擋。
+function correctionCardSheetsHtml(cards){
   const o=correctionCardOptions,className=String(data.class?.name||"");
   const today=formatDate(localDateString());
   const statusLabel={correction:"待訂正",missing:"缺交"};
   const card=c=>{
     const s=c.student,n=c.items.length,dense=n>8?" dense":n>5?" medium":"";
-    return `<article class="card${dense}">
-      <header><div class="kind">作業訂正單</div><div class="meta">${escapeHtml(className)}${c.group?` · ${escapeHtml(c.group.name)}`:""}</div></header>
-      <div class="student"><span class="no">${escapeHtml(String(s.number??"").padStart(2,"0"))}</span><span class="name">${escapeHtml(s.name||"")}</span><span class="total">${c.more?`共 ${c.total} 項，列出 ${n} 項`:`共 ${n} 項`}</span></div>
-      <ol class="items">${c.items.map(({a,r})=>`<li><span class="box"></span><span class="body"><span class="title">${escapeHtml(a.title||"未命名作業")}</span>${o.showNote&&r.note?`<span class="note">${escapeHtml(r.note)}</span>`:""}</span><span class="date">${escapeHtml(formatDate(a.date||""))}</span>${o.includeMissing?`<span class="st ${r.status}">${statusLabel[r.status]||""}</span>`:""}</li>`).join("")}</ol>
-      <footer>${o.signature?`<div class="sign">家長簽名：<span></span></div>`:""}${c.more?`<div class="more">另有 ${c.more} 項未列出，請向老師確認</div>`:""}<div class="foot"><span>完成後打勾，交給老師</span><span>${escapeHtml(today)}</span></div></footer>
+    return `<article class="ccp-card${dense}">
+      <div class="ccp-head"><div class="ccp-kind">作業訂正單</div><div class="ccp-meta">${escapeHtml(className)}${c.group?` · ${escapeHtml(c.group.name)}`:""}</div></div>
+      <div class="ccp-student"><span class="ccp-no">${escapeHtml(String(s.number??"").padStart(2,"0"))}</span><span class="ccp-name">${escapeHtml(s.name||"")}</span><span class="ccp-total">${c.more?`共 ${c.total} 項，列出 ${n} 項`:`共 ${n} 項`}</span></div>
+      <ol class="ccp-items">${c.items.map(({a,r})=>`<li><span class="ccp-box"></span><span class="ccp-body"><span class="ccp-title">${escapeHtml(a.title||"未命名作業")}</span>${o.showNote&&r.note?`<span class="ccp-note">${escapeHtml(r.note)}</span>`:""}</span><span class="ccp-date">${escapeHtml(formatDate(a.date||""))}</span>${o.includeMissing?`<span class="ccp-st ${r.status==="missing"?"missing":"correction"}">${statusLabel[r.status]||""}</span>`:""}</li>`).join("")}</ol>
+      <div class="ccp-footer">${o.signature?`<div class="ccp-sign">家長簽名：<span></span></div>`:""}${c.more?`<div class="ccp-more">另有 ${c.more} 項未列出，請向老師確認</div>`:""}<div class="ccp-foot"><span>完成後打勾，交給老師</span><span>${escapeHtml(today)}</span></div></div>
     </article>`;
   };
-  const pages=correctionCardPages(cards);
-  const body=pages.map(p=>`<section class="sheet">${p.map(card).join("")}${"<div class=\"card empty\"></div>".repeat(4-p.length)}</section>`).join("");
-  const title=`作業訂正圖卡${className?`-${className}`:""}-${localDateString()}`;
-  return `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>
-@page{size:A4 portrait;margin:8mm}
-*{box-sizing:border-box}
-html,body{margin:0;background:#e9ebf0;color:#1d2939;font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.toolbar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 16px;background:#fff;border-bottom:1px solid #d0d5dd}
-.toolbar button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 16px;background:#6C63FF;color:#fff;cursor:pointer}
-.toolbar span{font-size:14px;color:#475467;flex:1;min-width:200px}
-.toolbar .back{background:#eef0ff;color:#4b45c6}
-.back-hint{margin:12px auto 0;max-width:194mm;padding:10px 14px;border-radius:10px;background:#fef0c7;color:#93370d;font-size:14px;font-weight:700}
-.sheet{width:194mm;height:281mm;margin:12px auto;padding:0;background:#fff;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;box-shadow:0 2px 10px rgba(0,0,0,.12)}
-.card{position:relative;padding:6mm 6mm 5mm;display:flex;flex-direction:column;overflow:hidden;border-right:.3mm dashed #98a2b3;border-bottom:.3mm dashed #98a2b3}
-.card:nth-child(2n){border-right:0}.card:nth-child(n+3){border-bottom:0}
-.card.empty{background:#fff}
-header{display:flex;justify-content:space-between;align-items:baseline;gap:3mm;border-bottom:.5mm solid #1d2939;padding-bottom:2mm}
-.kind{font-size:13pt;font-weight:800;letter-spacing:.08em}
-.meta{font-size:9pt;color:#475467;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:55%}
-.student{display:flex;align-items:baseline;gap:3mm;margin:3mm 0 2mm}
-.no{font-size:20pt;font-weight:800;color:#6C63FF;font-variant-numeric:tabular-nums}
-.name{font-size:18pt;font-weight:800;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.total{font-size:9pt;color:#475467;white-space:nowrap}
-.items{list-style:none;margin:0;padding:0;flex:1;display:flex;flex-direction:column}
-.items li{display:flex;align-items:flex-start;gap:2.5mm;padding:2.2mm 0;border-bottom:.2mm solid #e4e7ec;font-size:11.5pt;line-height:1.3}
-.box{flex:none;width:4.5mm;height:4.5mm;border:.4mm solid #344054;border-radius:.8mm;margin-top:.4mm}
-.body{flex:1;min-width:0;display:flex;flex-direction:column}
-.title{font-weight:700;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.note{font-size:8.5pt;color:#475467;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
-.date{flex:none;font-size:8.5pt;color:#667085;font-variant-numeric:tabular-nums;margin-top:.5mm}
-.st{flex:none;font-size:8pt;font-weight:700;border-radius:1mm;padding:.3mm 1.2mm;margin-top:.3mm}
-.st.correction{background:#fef0c7;color:#93370d}.st.missing{background:#fee4e2;color:#b42318}
-.card.medium .items li{padding:1.6mm 0;font-size:10.5pt}
-.card.dense .items li{padding:1mm 0;font-size:9.5pt}.card.dense .title{-webkit-line-clamp:1}.card.dense .note{display:none}
-footer{margin-top:2mm;font-size:8.5pt;color:#475467}
-.sign{display:flex;align-items:flex-end;gap:2mm;margin-bottom:2mm;font-size:10pt;color:#1d2939}.sign span{flex:1;border-bottom:.3mm solid #344054;height:6mm}
-.foot{display:flex;justify-content:space-between}
-.more{margin-bottom:1.5mm;font-size:9pt;font-weight:700;color:#b42318}
-@media print{html,body{background:#fff}.toolbar,.back-hint{display:none!important}.sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}}
-</style></head><body>
-<div class="toolbar"><button type="button" class="back" onclick="goBack()">← 返回</button><span>共 ${cards.length} 張圖卡 · ${pages.length} 頁 A4。列印時請選 A4、直向、縮放 100%（不要「符合頁面」）。</span><button type="button" onclick="window.print()">列印／儲存為 PDF</button></div>
-<div id="backHint" class="back-hint" hidden>這個頁面無法自動關閉，請直接關閉此分頁，即可回到班級管理。</div>
-<script>function goBack(){try{window.close()}catch(e){}setTimeout(function(){if(window.closed)return;if(history.length>1){history.back();setTimeout(function(){document.getElementById("backHint").hidden=false},500)}else{document.getElementById("backHint").hidden=false}},300)}<\/script>
-${body}
-</body></html>`;
+  return correctionCardPages(cards).map(p=>`<section class="ccp-sheet">${p.map(card).join("")}${'<div class="ccp-card empty"></div>'.repeat(4-p.length)}</section>`).join("");
 }
+const CORRECTION_CARD_PRINT_CSS=`@page{size:A4 portrait;margin:8mm}
+@media print{
+  html,body{background:#fff!important;height:auto!important;min-height:0!important;overflow:visible!important;margin:0!important;padding:0!important}
+  body>*:not(#ccPrintOverlay),body::before,body::after{display:none!important}
+  #ccPrintOverlay{position:static!important;inset:auto!important;overflow:visible!important;background:#fff!important;padding:0!important}
+  #ccPrintOverlay .ccp-toolbar{display:none!important}
+  #ccPrintOverlay .ccp-sheet{margin:0!important;box-shadow:none!important;break-after:page;page-break-after:always}
+  #ccPrintOverlay .ccp-sheet:last-child{break-after:auto;page-break-after:auto}
+}`;
 function exportCorrectionCards(){
   const cards=correctionCardBuildCards();
   if(!cards.length){toast("目前的選擇沒有任何學生需要圖卡");return;}
-  const html=correctionCardDocument(cards);
-  // 在使用者點擊時同步開新視窗，避免被阻擋；被阻擋時改為下載 HTML 檔
-  const w=window.open("","_blank");
-  if(w&&w.document){w.document.open();w.document.write(html);w.document.close();toast(`已產生 ${cards.length} 張訂正圖卡`);return;}
-  const url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
-  const link=document.createElement("a");link.href=url;link.download=`作業訂正圖卡-${String(data.class?.name||"班級").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"_").slice(0,40)}-${localDateString()}.html`;
-  document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
-  toast("瀏覽器阻擋了新視窗，已改為下載列印檔（以瀏覽器開啟後列印）");
+  closeCorrectionCardPrint();
+  const pages=correctionCardPages(cards).length;
+  const overlay=document.createElement("div");
+  overlay.id="ccPrintOverlay";overlay.setAttribute("role","dialog");overlay.setAttribute("aria-modal","true");overlay.setAttribute("aria-label","作業訂正圖卡列印預覽");
+  overlay.innerHTML=`<div class="ccp-toolbar"><button type="button" class="ccp-back" data-ccp="back">← 返回</button><span>共 ${cards.length} 張圖卡 · ${pages} 頁 A4。列印時請選 A4、直向、縮放 100%（不要「符合頁面」）。</span><button type="button" class="ccp-print" data-ccp="print">列印／儲存為 PDF</button></div>${correctionCardSheetsHtml(cards)}`;
+  overlay.addEventListener("click",e=>{const b=e.target.closest?.("[data-ccp]");if(!b)return;if(b.dataset.ccp==="back")closeCorrectionCardPrint();else window.print();});
+  const style=document.createElement("style");style.id="ccPrintStyle";style.textContent=CORRECTION_CARD_PRINT_CSS;
+  document.head.appendChild(style);document.body.appendChild(overlay);
+  document.documentElement.classList.add("ccp-open");
+  document.addEventListener("keydown",correctionCardPrintKey,true);
+  overlay.querySelector(".ccp-print")?.focus();
+}
+function correctionCardPrintKey(e){if(e.key==="Escape"&&document.getElementById("ccPrintOverlay")){e.preventDefault();e.stopPropagation();closeCorrectionCardPrint();}}
+// 返回：關閉預覽，回到匯出視窗（選項保留）
+function closeCorrectionCardPrint(){
+  const overlay=document.getElementById("ccPrintOverlay");
+  document.getElementById("ccPrintStyle")?.remove();
+  document.documentElement.classList.remove("ccp-open");
+  document.removeEventListener("keydown",correctionCardPrintKey,true);
+  if(overlay){overlay.remove();document.getElementById("ccExportBtn")?.focus();}
 }
 document.getElementById("correctionCardBtn")?.addEventListener("click",openCorrectionCardExport);

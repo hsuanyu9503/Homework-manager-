@@ -74,17 +74,19 @@ async function run(){
     }
     const checkedIds = p=>p.$$eval("[data-cc-assignment]:checked",els=>els.map(e=>e.dataset.ccAssignment));
     // 產生列印頁並回傳新視窗
+    // 列印預覽在網站內全螢幕顯示（不開新視窗）；回傳同一個頁面
     async function generate(p){
-      const [popup] = await Promise.all([p.context().waitForEvent("page"), p.click("#ccExportBtn")]);
-      await popup.waitForLoadState();
-      return popup;
+      await p.click("#ccExportBtn"); await p.waitForSelector("#ccPrintOverlay");
+      return p;
     }
-    const cardsOf = popup=>popup.$$eval(".sheet",sheets=>sheets.map(sh=>[...sh.querySelectorAll(".card:not(.empty)")].map(c=>({
-      no:c.querySelector(".no").textContent, name:c.querySelector(".name").textContent, meta:c.querySelector(".meta").textContent,
-      total:c.querySelector(".total").textContent, more:c.querySelector(".more")?.textContent||"",
-      items:[...c.querySelectorAll(".items li .title")].map(t=>t.textContent), notes:[...c.querySelectorAll(".note")].map(t=>t.textContent),
-      st:[...c.querySelectorAll(".st")].map(t=>t.textContent), sign:!!c.querySelector(".sign"),
-      overflow:(()=>{ const ol=c.querySelector(".items"); return c.scrollHeight>c.clientHeight+1 || ol.scrollHeight>ol.clientHeight+1; })()
+    // 按「← 返回」關閉預覽
+    const closePreview = async p=>{ await p.click("#ccPrintOverlay [data-ccp=back]"); await p.waitForSelector("#ccPrintOverlay",{state:"detached"}); };
+    const cardsOf = popup=>popup.$$eval("#ccPrintOverlay .ccp-sheet",sheets=>sheets.map(sh=>[...sh.querySelectorAll(".ccp-card:not(.empty)")].map(c=>({
+      no:c.querySelector(".ccp-no").textContent, name:c.querySelector(".ccp-name").textContent, meta:c.querySelector(".ccp-meta").textContent,
+      total:c.querySelector(".ccp-total").textContent, more:c.querySelector(".ccp-more")?.textContent||"",
+      items:[...c.querySelectorAll(".ccp-items li .ccp-title")].map(t=>t.textContent), notes:[...c.querySelectorAll(".ccp-note")].map(t=>t.textContent),
+      st:[...c.querySelectorAll(".ccp-st")].map(t=>t.textContent), sign:!!c.querySelector(".ccp-sign"),
+      overflow:(()=>{ const ol=c.querySelector(".ccp-items"); return c.scrollHeight>c.clientHeight+1 || ol.scrollHeight>ol.clientHeight+1; })()
     }))));
 
     const cardBy = (cards,no)=>cards.find(c=>c.no===no);
@@ -116,12 +118,17 @@ async function run(){
       check("[1] 顯示備註；預設沒有簽名欄；卡片顯示班名", JSON.stringify(s1.notes)===JSON.stringify(["虛構備註：第 3 題"]) && c.every(x=>!x.sign) && s1.meta.includes("虛構訂正測試班"));
       check("[1] 姓名中的 <>& 以文字顯示", cardBy(c,"05").name==="虛構<學生>&5");
       fs.writeFileSync(path.join(OUT,"01-預設.html"), await popup.content());
-      check("[1] 列印頁有「← 返回」按鈕", (await popup.textContent(".toolbar .back"))==="← 返回");
-      await popup.emulateMedia({media:"print"});
-      check("[1] 列印時不印出工具列與返回提示", !(await popup.isVisible(".toolbar")) && !(await popup.isVisible("#backHint")));
-      await popup.emulateMedia({media:"screen"});
-      await Promise.all([popup.waitForEvent("close",{timeout:5000}).catch(()=>null), popup.click(".toolbar .back")]);
-      check("[1] 按「返回」關閉列印頁，回到班級管理", popup.isClosed());
+      check("[1] 不開新視窗：預覽在網站內全螢幕顯示", (await p.context().pages()).length===1 && await p.isVisible("#ccPrintOverlay"));
+      check("[1] 預覽上方有「← 返回」與「列印／儲存為 PDF」", (await p.textContent("#ccPrintOverlay [data-ccp=back]"))==="← 返回" && (await p.textContent("#ccPrintOverlay [data-ccp=print]"))==="列印／儲存為 PDF");
+      await p.evaluate(()=>{ window.__printCalls=0; window.print=()=>{ window.__printCalls++; }; });
+      await p.click("#ccPrintOverlay [data-ccp=print]");
+      check("[1] 按「列印／儲存為 PDF」會呼叫網站本身的列印", (await p.evaluate(()=>window.__printCalls))===1);
+      await p.emulateMedia({media:"print"});
+      const printView = await p.evaluate(()=>({toolbar:getComputedStyle(document.querySelector(".ccp-toolbar")).display, app:[...document.body.children].filter(el=>el.id!=="ccPrintOverlay"&&getComputedStyle(el).display!=="none").map(el=>el.id||el.tagName), overlay:getComputedStyle(document.getElementById("ccPrintOverlay")).position, deco:[getComputedStyle(document.body,"::before").display,getComputedStyle(document.body,"::after").display]}));
+      check("[1] 列印時只印圖卡：工具列、網站其他畫面與頂端裝飾條都不印出", printView.toolbar==="none" && printView.app.length===0 && printView.overlay==="static" && printView.deco.every(d=>d==="none"), printView);
+      await p.emulateMedia({media:"screen"});
+      await p.click("#ccPrintOverlay [data-ccp=back]");
+      check("[1] 按「返回」關閉預覽，並移除列印規則", !(await p.$("#ccPrintOverlay")) && !(await p.$("#ccPrintStyle")));
       check("[1] 返回後原頁面仍在作業頁，匯出視窗仍可操作", await p.isVisible("#ccExportBtn"));
       check("[1] 匯出前後 localStorage 與記憶體資料完全相同", JSON.stringify(await snap())===JSON.stringify(before));
       check("[1] 沒有頁面錯誤", errs.length===0, errs);
@@ -139,13 +146,13 @@ async function run(){
       let popup = await generate(p);
       let c = (await cardsOf(popup)).flat();
       check("[2] 每人 1 項：01 號只列作業1，02 號只列作業1，另有 2 項", JSON.stringify(cardBy(c,"01").items)===JSON.stringify(["虛構作業1"]) && JSON.stringify(cardBy(c,"02").items)===JSON.stringify(["虛構作業1"]) && /另有 2 項/.test(cardBy(c,"02").more));
-      await popup.close();
+      await closePreview(popup);
       await p.fill("#ccMax","5"); await p.dispatchEvent("#ccMax","change");
       await p.selectOption("#ccOrder","newest");
       popup = await generate(p);
       c = (await cardsOf(popup)).flat();
       check("[2] 優先列出較新的：01 號列作業8～12（卡上仍由舊到新）", JSON.stringify(cardBy(c,"01").items)===JSON.stringify(["虛構作業8","虛構作業9","虛構作業10","虛構作業11","虛構作業12"]), cardBy(c,"01").items);
-      await popup.close();
+      await closePreview(popup);
       check("[2] 沒有頁面錯誤", errs.length===0, errs);
       await ctx.close();
     }
@@ -158,13 +165,13 @@ async function run(){
       let popup = await generate(p);
       let c = (await cardsOf(popup)).flat();
       check("[3] 取消「列出缺交」：03 號（只有缺交）不產生；02 號只剩待訂正 2 項；不顯示狀態標籤", !cardBy(c,"03") && JSON.stringify(cardBy(c,"02").items)===JSON.stringify(["虛構作業1","虛構作業12"]) && c.every(x=>!x.st.length), c.map(x=>x.no));
-      await popup.close();
+      await closePreview(popup);
       await p.uncheck('[data-cc-assignment="a1"]'); await p.uncheck('[data-cc-assignment="a4"]');
       check("[3] 排除 2 項後顯示「包含 10 / 12 項」", (await p.textContent("#ccSelectedInfo"))==="包含 10 / 12 項");
       popup = await generate(p);
       c = (await cardsOf(popup)).flat();
       check("[3] 排除作業1、作業4：02 號只剩作業12；04 號（只有作業4）不產生；01 號從作業2 開始", JSON.stringify(cardBy(c,"02").items)===JSON.stringify(["虛構作業12"]) && !cardBy(c,"04") && cardBy(c,"01").items[0]==="虛構作業2", c.map(x=>[x.no,x.items[0]]));
-      await popup.close();
+      await closePreview(popup);
       await p.click('[data-cc-quick="clear"]');
       check("[3] 全部取消：不能產生", (await checkedIds(p)).length===0 && await p.isDisabled("#ccExportBtn"));
       await p.click('[data-cc-quick="all"]');
@@ -185,7 +192,7 @@ async function run(){
       check("[4] 01 號 12 項全部列出，沒有「另有」提示", cardBy(c,"01").items.length===12 && !cardBy(c,"01").more);
       check("[4] 簽名欄出現在每張卡", c.every(x=>x.sign));
       check("[4] 所有卡片內容沒有超出卡片範圍（含 12 項＋簽名欄）", c.every(x=>!x.overflow), c.filter(x=>x.overflow).map(x=>x.no));
-      const box = await popup.$eval(".sheet .card",el=>{ const r=el.getBoundingClientRect(); return {w:r.width,h:r.height}; });
+      const box = await popup.$eval("#ccPrintOverlay .ccp-sheet .ccp-card",el=>{ const r=el.getBoundingClientRect(); return {w:r.width,h:r.height}; });
       check("[4] 卡片約為 A4 的四分之一（97 × 140.5 mm）", Math.abs(box.w-97*96/25.4)<3 && Math.abs(box.h-140.5*96/25.4)<3, box);
       const pdf = await popup.pdf({preferCSSPageSize:true, printBackground:true});
       fs.writeFileSync(path.join(OUT,"04-每人12項-簽名.pdf"), pdf);
@@ -194,7 +201,7 @@ async function run(){
       const mediaBox = /\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\]/.exec(pdf.toString("latin1"));
       check("[4] PDF 頁面為 A4 直向（595 × 842 pt）", mediaBox && Math.abs(+mediaBox[1]-595.3)<2 && Math.abs(+mediaBox[2]-841.9)<2, mediaBox&&mediaBox.slice(1));
       fs.writeFileSync(path.join(OUT,"04-每人12項-簽名.html"), await popup.content());
-      await popup.close();
+      await closePreview(popup);
       check("[4] 匯出前後資料完全相同", JSON.stringify(await snap())===JSON.stringify(before));
       check("[4] 沒有頁面錯誤", errs.length===0, errs);
       await ctx.close();
@@ -212,51 +219,41 @@ async function run(){
       let popup = await generate(p);
       const layout = (await cardsOf(popup)).map(s=>s.map(c=>`${c.no}@${c.meta.split(" · ")[1]}`));
       check("[5] 每組從新的一頁開始，組內依座號", JSON.stringify(layout)===JSON.stringify([["01@虛構甲組","02@虛構甲組","04@虛構甲組"],["05@虛構乙組","06@虛構乙組","07@虛構乙組"],["08@虛構丙組","09@虛構丙組"],["03@未分組","10@未分組","11@未分組"]]), layout);
-      await popup.close();
+      await closePreview(popup);
       await p.uncheck("#ccNewPage");
       popup = await generate(p);
-      const counts = await popup.$$eval(".sheet",s=>s.map(x=>x.querySelectorAll(".card:not(.empty)").length));
+      const counts = await popup.$$eval("#ccPrintOverlay .ccp-sheet",s=>s.map(x=>x.querySelectorAll(".ccp-card:not(.empty)").length));
       check("[5] 取消「每組新頁」：連續排列（4、4、3）", JSON.stringify(counts)===JSON.stringify([4,4,3]), counts);
-      await popup.close();
+      await closePreview(popup);
       await p.check("#ccNewPage");
       await p.uncheck('[data-cc-group="ag1"]'); await p.uncheck('[data-cc-group="__ungrouped"]');
       popup = await generate(p);
       const only = (await cardsOf(popup)).flat().map(c=>c.no);
       check("[5] 只印乙、丙組", JSON.stringify(only)===JSON.stringify(["05","06","07","08","09"]), only);
-      await popup.close();
+      await closePreview(popup);
       await p.selectOption("#ccGrouping","class");
       popup = await generate(p);
       const cls = (await cardsOf(popup)).map(s=>s.map(c=>`${c.no}@${c.meta.split(" · ")[1]}`));
       check("[5] 依課堂小組：一組 01、05、09；二組 02、06；未分組其餘", JSON.stringify(cls)===JSON.stringify([["01@課堂一組","05@課堂一組","09@課堂一組"],["02@課堂二組","06@課堂二組"],["03@未分組","04@未分組","07@未分組","08@未分組"],["10@未分組","11@未分組"]]), cls);
-      await popup.close();
+      await closePreview(popup);
       check("[5] 匯出前後資料完全相同", JSON.stringify(await snap())===JSON.stringify(before));
       check("[5] 沒有頁面錯誤", errs.length===0, errs);
       await ctx.close();
     }
 
-    /* [6] 新視窗被阻擋時改為下載；沒有小組時只有座號排列 */
+    /* [6] Escape 關閉預覽、不呼叫 window.open、重複開啟；沒有小組時只有座號排列 */
     {
       const {ctx,p,errs,before,snap} = await open();
-      await p.evaluate(()=>{ window.open = ()=>null; const click=HTMLAnchorElement.prototype.click;
-        HTMLAnchorElement.prototype.click=function(){ window.__lastDownloadName=this.download; return click.call(this); }; });
+      await p.evaluate(()=>{ window.__openCalls=0; window.open=()=>{ window.__openCalls++; return null; }; });
       await p.click("#correctionCardBtn");
-      const [dl] = await Promise.all([p.waitForEvent("download"), p.click("#ccExportBtn")]);
-      const file = path.join(OUT,"06-下載備援.html"); await dl.saveAs(file);
-      const html = fs.readFileSync(file,"utf8");
-      // 註：此環境的無頭 Chromium 對非 ASCII 檔名一律回報 "download"，因此直接檢查 <a download> 屬性
-      const name = await p.evaluate(()=>window.__lastDownloadName);
-      check("[6] 新視窗被阻擋：改為下載 .html 列印檔，檔名含班名與日期", /^作業訂正圖卡-虛構訂正測試班-\d{4}-\d{2}-\d{2}\.html$/.test(name), name);
-      check("[6] 下載的列印檔內容完整", html.startsWith("<!DOCTYPE html>") && (html.match(/class="card( |")/g)||[]).length>0);
-      { const fp = await ctx.newPage(); await fp.goto("file://"+file); await fp.click(".toolbar .back");
-        await fp.waitForSelector("#backHint:not([hidden])",{timeout:3000}).catch(()=>null);
-        // Chromium 允許關閉只有一筆瀏覽紀錄的分頁；不允許關閉時（例如 Safari）應顯示提示
-        await fp.waitForTimeout(1000);
-        const closed = fp.isClosed(), left = !closed && !fp.url().startsWith("file:"), hint = !closed && !left && await fp.isVisible("#backHint");
-        check("[6] 從下載檔開啟時按「返回」：關閉分頁、回到上一頁，或顯示請關閉分頁的提示", closed || left || hint, {closed, left, hint}); if(!closed) await fp.close(); }
-      { const fp = await ctx.newPage(); await fp.goto("about:blank"); await fp.goto("file://"+file);
-        await fp.evaluate(()=>{ window.close = ()=>{}; history.back = ()=>{}; });
-        await fp.click(".toolbar .back"); await fp.waitForSelector("#backHint:not([hidden])",{timeout:3000}).catch(()=>null);
-        check("[6] 瀏覽器不允許關閉也無法返回時：顯示「請直接關閉此分頁」提示", await fp.isVisible("#backHint") && /請直接關閉此分頁/.test(await fp.textContent("#backHint"))); await fp.close(); }
+      await generate(p);
+      check("[6] 產生預覽時不呼叫 window.open（不會被擋）", (await p.evaluate(()=>window.__openCalls))===0);
+      await p.keyboard.press("Escape");
+      check("[6] Escape 關閉預覽，匯出視窗仍在", !(await p.$("#ccPrintOverlay")) && await p.isVisible("#ccExportBtn"));
+      await generate(p);
+      await p.evaluate(()=>exportCorrectionCards());
+      check("[6] 重複產生只保留一個預覽與一組列印規則", (await p.$$("#ccPrintOverlay")).length===1 && (await p.$$("#ccPrintStyle")).length===1);
+      await closePreview(p);
       check("[6] 匯出前後資料完全相同", JSON.stringify(await snap())===JSON.stringify(before));
       await p.evaluate(()=>{ data.assignmentGroups=[]; data.groups=[]; });
       await p.click("#modalClose"); await p.click("#correctionCardBtn");
