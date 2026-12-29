@@ -1,4 +1,4 @@
-const APP_VERSION = "2.106";
+const APP_VERSION = "2.107";
 
 const STORAGE_KEY = "homeworkTrackerDataV2";
 const LEGACY_STORAGE_KEY = "homeworkTrackerDataV1";
@@ -5509,7 +5509,7 @@ function openCorrectionCardExport(){
   const o=correctionCardOptions;
   if(!correctionCardAvailableGroupings().some(g=>g.value===o.grouping))o.grouping="none";
   showModal("匯出作業訂正圖卡",`<div class="modal-form correction-card-export">
-    <div class="notice-box">每位學生一張圖卡，列出<strong>這位學生自己</strong>需要處理的作業；A4 直式一頁 4 張（2 × 2），沿虛線裁切。超過每人上限時，卡上會註明另有幾項未列出；沒有需要處理項目的學生不會產生圖卡。匯出不會修改班級資料。</div>
+    <div class="notice-box">每位學生一張圖卡，列出<strong>這位學生自己</strong>需要處理的作業；按「下載 PDF」會直接存成 A4 直式的 PDF 檔（一頁 4 張，沿虛線裁切），可自行列印。超過每人上限時，卡上會註明另有幾項未列出；沒有需要處理項目的學生不會產生圖卡。匯出不會修改班級資料。</div>
     <div class="correction-card-options">
       <label><span>每人最多列出幾項</span><input id="ccMax" type="number" min="1" max="${CORRECTION_CARD_MAX_ITEMS}" value="${o.max}" inputmode="numeric"></label>
       <label><span>超過上限時優先列出</span><select id="ccOrder"><option value="oldest" ${o.order==="oldest"?"selected":""}>較早的作業</option><option value="newest" ${o.order==="newest"?"selected":""}>較新的作業</option></select></label>
@@ -5529,7 +5529,7 @@ function openCorrectionCardExport(){
     </div>
     <div id="ccAssignmentList" class="correction-card-assignment-list"></div>
     <div id="ccPreviewInfo" class="item-sub"></div>
-    <div class="modal-actions"><button type="button" class="secondary" onclick="closeModal()">取消</button><button type="button" class="primary" id="ccExportBtn">產生列印頁</button></div>
+    <div class="modal-actions"><button type="button" class="secondary" onclick="closeModal()">取消</button><button type="button" class="primary" id="ccExportBtn">下載 PDF</button></div>
   </div>`);
   const root=document.querySelector(".correction-card-export");
   root.addEventListener("change",correctionCardOnChange);
@@ -5626,54 +5626,172 @@ function correctionCardPages(cards){
   if(cur.length)pages.push(cur);
   return pages;
 }
-// v2.106: 列印預覽直接顯示在網站內（全螢幕），由網站本身的頁面列印。
-// 不再另開 about:blank 新視窗：iPad Safari 與主畫面捷徑在那種視窗中按列印常沒有反應，也可能被擋。
-function correctionCardSheetsHtml(cards){
-  const o=correctionCardOptions,className=String(data.class?.name||"");
-  const today=formatDate(localDateString());
-  const statusLabel={correction:"待訂正",missing:"缺交"};
-  const card=c=>{
-    const s=c.student,n=c.items.length,dense=n>8?" dense":n>5?" medium":"";
-    return `<article class="ccp-card${dense}">
-      <div class="ccp-head"><div class="ccp-kind">作業訂正單</div><div class="ccp-meta">${escapeHtml(className)}${c.group?` · ${escapeHtml(c.group.name)}`:""}</div></div>
-      <div class="ccp-student"><span class="ccp-no">${escapeHtml(String(s.number??"").padStart(2,"0"))}</span><span class="ccp-name">${escapeHtml(s.name||"")}</span><span class="ccp-total">${c.more?`共 ${c.total} 項，列出 ${n} 項`:`共 ${n} 項`}</span></div>
-      <ol class="ccp-items">${c.items.map(({a,r})=>`<li><span class="ccp-box"></span><span class="ccp-body"><span class="ccp-title">${escapeHtml(a.title||"未命名作業")}</span>${o.showNote&&r.note?`<span class="ccp-note">${escapeHtml(r.note)}</span>`:""}</span><span class="ccp-date">${escapeHtml(formatDate(a.date||""))}</span>${o.includeMissing?`<span class="ccp-st ${r.status==="missing"?"missing":"correction"}">${statusLabel[r.status]||""}</span>`:""}</li>`).join("")}</ol>
-      <div class="ccp-footer">${o.signature?`<div class="ccp-sign">家長簽名：<span></span></div>`:""}${c.more?`<div class="ccp-more">另有 ${c.more} 項未列出，請向老師確認</div>`:""}<div class="ccp-foot"><span>完成後打勾，交給老師</span><span>${escapeHtml(today)}</span></div></div>
-    </article>`;
-  };
-  return correctionCardPages(cards).map(p=>`<section class="ccp-sheet">${p.map(card).join("")}${'<div class="ccp-card empty"></div>'.repeat(4-p.length)}</section>`).join("");
+// v2.107: 直接下載 PDF（不開列印畫面）。每頁 A4 以 canvas 畫出後轉成 JPEG，再組成 PDF 檔；不使用外部套件。
+// 版面：A4 直式、邊界 8 mm、2 × 2 張圖卡（每張 97 × 140.5 mm），卡與卡之間為虛線裁切線。
+const CC_PX=8;                      // 每公釐的像素數（約 203 dpi）
+const CC_FONT='"PingFang TC","Heiti TC","Noto Sans TC","Noto Sans CJK TC","Microsoft JhengHei","WenQuanYi Zen Hei",sans-serif';
+const CC_PT=0.3528;                 // 1 pt = 0.3528 mm
+// 依項目數由寬鬆到緊密的字級（pt）與列距（mm）；放不下時改用下一級
+const CC_LEVELS=[
+  {title:11.5,note:8.5,date:8.5,pad:2.2,lines:2,note1:true},
+  {title:10.5,note:8,date:8,pad:1.6,lines:2,note1:true},
+  {title:9.5,note:8,date:8,pad:1.0,lines:1,note1:false},
+  {title:8.5,note:7.5,date:7.5,pad:0.6,lines:1,note1:false}
+];
+function ccFont(pt,bold){return `${bold?"700 ":""}${(pt*CC_PT*CC_PX).toFixed(2)}px ${CC_FONT}`;}
+function ccMm(v){return v*CC_PX;}
+function ccWidth(ctx,text){return ctx.measureText(text).width;}
+function ccEllipsis(ctx,text,maxW){
+  text=String(text);if(ccWidth(ctx,text)<=maxW)return text;
+  const chars=[...text];while(chars.length&&ccWidth(ctx,chars.join("")+"…")>maxW)chars.pop();
+  return chars.join("")+"…";
 }
-const CORRECTION_CARD_PRINT_CSS=`@page{size:A4 portrait;margin:8mm}
-@media print{
-  html,body{background:#fff!important;height:auto!important;min-height:0!important;overflow:visible!important;margin:0!important;padding:0!important}
-  body>*:not(#ccPrintOverlay),body::before,body::after{display:none!important}
-  #ccPrintOverlay{position:static!important;inset:auto!important;overflow:visible!important;background:#fff!important;padding:0!important}
-  #ccPrintOverlay .ccp-toolbar{display:none!important}
-  #ccPrintOverlay .ccp-sheet{margin:0!important;box-shadow:none!important;break-after:page;page-break-after:always}
-  #ccPrintOverlay .ccp-sheet:last-child{break-after:auto;page-break-after:auto}
-}`;
+// 逐字換行（中文沒有空白可斷），最多 maxLines 行，超過的最後一行加「…」
+function ccWrap(ctx,text,maxW,maxLines){
+  const lines=[];let cur="";
+  for(const ch of [...String(text)]){
+    if(cur&&ccWidth(ctx,cur+ch)>maxW){lines.push(cur);cur=ch;if(lines.length===maxLines)break;}
+    else cur+=ch;
+  }
+  if(lines.length<maxLines){if(cur)lines.push(cur);return lines;}
+  const used=lines.join("").length;
+  if(used<[...String(text)].length)lines[maxLines-1]=ccEllipsis(ctx,lines[maxLines-1]+"…",maxW);
+  return lines.slice(0,maxLines);
+}
+function ccRoundRect(ctx,x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+// 畫一張圖卡；dry=true 時只計算是否放得下。回傳 {fits, level}
+function ccDrawCard(ctx,c,x,y,w,h,dry){
+  const o=correctionCardOptions,className=String(data.class?.name||""),today=formatDate(localDateString());
+  const pad=6,left=x+pad,right=x+w-pad,innerW=w-pad*2;
+  const statusLabel={correction:"待訂正",missing:"缺交"};
+  // 頁尾高度（由下往上：日期列、另有幾項、簽名欄）
+  const footH=8.5*CC_PT*1.3, moreH=c.more?9*CC_PT*1.3+1.5:0, signH=o.signature?8:0, footerH=2+signH+moreH+footH;
+  const headH=13*CC_PT*1.25+2, studentTop=y+pad+headH+0.5+3, studentH=20*CC_PT*1.15;
+  const itemsTop=studentTop+studentH+2, itemsBottom=y+h-5-footerH;
+  let level=0,rows=null;
+  const layoutRows=L=>{
+    ctx.font=ccFont(L.date,false);const dateW=Math.max(...c.items.map(({a})=>ccWidth(ctx,formatDate(a.date||""))),0)/CC_PX;
+    ctx.font=ccFont(8,true);const stW=o.includeMissing?ccWidth(ctx,"待訂正")/CC_PX+2.4:0;
+    const titleW=innerW-4.5-2.5-2.5-dateW-(stW?2.5+stW:0);
+    return c.items.map(({a,r})=>{
+      ctx.font=ccFont(L.title,true);const lines=ccWrap(ctx,a.title||"未命名作業",ccMm(titleW),L.lines);
+      const note=L.note1&&o.showNote&&r.note?String(r.note):"";
+      const textH=lines.length*L.title*CC_PT*1.3+(note?L.note*CC_PT*1.3:0);
+      return {a,r,lines,note,titleW,dateW,stW,h:L.pad*2+Math.max(textH,4.5+0.4)};
+    });
+  };
+  for(;level<CC_LEVELS.length;level++){
+    rows=layoutRows(CC_LEVELS[level]);
+    if(itemsTop+rows.reduce((s,r)=>s+r.h,0)<=itemsBottom)break;
+  }
+  const fits=level<CC_LEVELS.length;if(!fits)level=CC_LEVELS.length-1;
+  if(dry)return {fits,level};
+  const L=CC_LEVELS[level];
+  ctx.save();ctx.beginPath();ctx.rect(ccMm(x),ccMm(y),ccMm(w),ccMm(h));ctx.clip();
+  ctx.textBaseline="top";
+  // 標題列
+  ctx.fillStyle="#1d2939";ctx.font=ccFont(13,true);ctx.fillText("作業訂正單",ccMm(left),ccMm(y+pad));
+  const kindW=ccWidth(ctx,"作業訂正單")/CC_PX;
+  ctx.font=ccFont(9,false);ctx.fillStyle="#475467";ctx.textAlign="right";
+  const meta=ccEllipsis(ctx,`${className}${c.group?` · ${c.group.name}`:""}`,ccMm(innerW-kindW-3));
+  ctx.fillText(meta,ccMm(right),ccMm(y+pad+(13-9)*CC_PT*0.9));ctx.textAlign="left";
+  ctx.fillStyle="#1d2939";ctx.fillRect(ccMm(left),ccMm(y+pad+headH),ccMm(innerW),ccMm(0.5));
+  // 座號、姓名、項數
+  const no=String(c.student.number??"").padStart(2,"0");
+  ctx.font=ccFont(20,true);ctx.fillStyle="#6C63FF";ctx.fillText(no,ccMm(left),ccMm(studentTop));
+  const noW=ccWidth(ctx,no)/CC_PX;
+  ctx.font=ccFont(9,false);const total=c.more?`共 ${c.total} 項，列出 ${c.items.length} 項`:`共 ${c.items.length} 項`;const totalW=ccWidth(ctx,total)/CC_PX;
+  ctx.fillStyle="#475467";ctx.textAlign="right";ctx.fillText(total,ccMm(right),ccMm(studentTop+(20-9)*CC_PT*0.85));ctx.textAlign="left";
+  ctx.font=ccFont(18,true);ctx.fillStyle="#1d2939";
+  ctx.fillText(ccEllipsis(ctx,c.student.name||"",ccMm(innerW-noW-3-totalW-3)),ccMm(left+noW+3),ccMm(studentTop+(20-18)*CC_PT*0.6));
+  // 作業清單
+  let ry=itemsTop;
+  for(const row of rows){
+    const ty=ry+L.pad;
+    ctx.strokeStyle="#344054";ctx.lineWidth=ccMm(0.4);ccRoundRect(ctx,ccMm(left),ccMm(ty+0.4),ccMm(4.5),ccMm(4.5),ccMm(0.8));ctx.stroke();
+    ctx.fillStyle="#1d2939";ctx.font=ccFont(L.title,true);
+    row.lines.forEach((ln,i)=>ctx.fillText(ln,ccMm(left+7),ccMm(ty+i*L.title*CC_PT*1.3)));
+    if(row.note){ctx.font=ccFont(L.note,false);ctx.fillStyle="#475467";ctx.fillText(ccEllipsis(ctx,row.note,ccMm(row.titleW)),ccMm(left+7),ccMm(ty+row.lines.length*L.title*CC_PT*1.3));}
+    let rx=right;
+    if(row.stW){
+      const missing=row.r.status==="missing";rx-=row.stW;
+      ctx.fillStyle=missing?"#fee4e2":"#fef0c7";ccRoundRect(ctx,ccMm(rx),ccMm(ty+0.2),ccMm(row.stW),ccMm(8*CC_PT*1.35),ccMm(1));ctx.fill();
+      ctx.fillStyle=missing?"#b42318":"#93370d";ctx.font=ccFont(8,true);ctx.textAlign="center";
+      ctx.fillText(statusLabel[row.r.status]||"",ccMm(rx+row.stW/2),ccMm(ty+0.2+8*CC_PT*0.15));ctx.textAlign="left";rx-=2.5;
+    }
+    ctx.font=ccFont(L.date,false);ctx.fillStyle="#667085";ctx.textAlign="right";ctx.fillText(formatDate(row.a.date||""),ccMm(rx),ccMm(ty+0.5));ctx.textAlign="left";
+    ry+=row.h;
+    ctx.fillStyle="#e4e7ec";ctx.fillRect(ccMm(left),ccMm(ry-0.2),ccMm(innerW),ccMm(0.2));
+  }
+  // 頁尾
+  let fy=y+h-5-footH;
+  ctx.font=ccFont(8.5,false);ctx.fillStyle="#475467";ctx.fillText("完成後打勾，交給老師",ccMm(left),ccMm(fy));
+  ctx.textAlign="right";ctx.fillText(today,ccMm(right),ccMm(fy));ctx.textAlign="left";
+  if(c.more){fy-=moreH;ctx.font=ccFont(9,true);ctx.fillStyle="#b42318";ctx.fillText(`另有 ${c.more} 項未列出，請向老師確認`,ccMm(left),ccMm(fy));}
+  if(o.signature){
+    fy-=signH;ctx.font=ccFont(10,false);ctx.fillStyle="#1d2939";ctx.fillText("家長簽名：",ccMm(left),ccMm(fy+1.5));
+    const lw=ccWidth(ctx,"家長簽名：")/CC_PX;ctx.fillStyle="#344054";ctx.fillRect(ccMm(left+lw+1),ccMm(fy+6),ccMm(innerW-lw-1),ccMm(0.3));
+  }
+  ctx.restore();
+  return {fits,level};
+}
+const CC_PAGE={w:210,h:297,margin:8};
+// 畫一頁 A4（最多 4 張卡），回傳 canvas
+function ccDrawPage(cards){
+  const canvas=document.createElement("canvas");canvas.width=ccMm(CC_PAGE.w);canvas.height=ccMm(CC_PAGE.h);
+  const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+  const m=CC_PAGE.margin,cw=(CC_PAGE.w-m*2)/2,ch=(CC_PAGE.h-m*2)/2;
+  cards.forEach((c,i)=>ccDrawCard(ctx,c,m+(i%2)*cw,m+Math.floor(i/2)*ch,cw,ch,false));
+  // 裁切虛線
+  ctx.strokeStyle="#98a2b3";ctx.lineWidth=ccMm(0.3);ctx.setLineDash([ccMm(1.5),ccMm(1.2)]);
+  ctx.beginPath();ctx.moveTo(ccMm(m+cw),ccMm(m));ctx.lineTo(ccMm(m+cw),ccMm(CC_PAGE.h-m));ctx.moveTo(ccMm(m),ccMm(m+ch));ctx.lineTo(ccMm(CC_PAGE.w-m),ccMm(m+ch));ctx.stroke();
+  return canvas;
+}
+// 每張卡是否放得下（供測試與檢查使用）
+function correctionCardFitReport(cards){
+  const ctx=document.createElement("canvas").getContext("2d"),m=CC_PAGE.margin,cw=(CC_PAGE.w-m*2)/2,ch=(CC_PAGE.h-m*2)/2;
+  return cards.map(c=>({no:String(c.student.number??""),...ccDrawCard(ctx,c,0,0,cw,ch,true)}));
+}
+// 以 JPEG 頁面組成 PDF（每頁一張全頁圖片）
+function ccBuildPdf(jpegs){
+  const enc=new TextEncoder(),parts=[],offsets=[];let length=0;
+  const push=x=>{const b=typeof x==="string"?enc.encode(x):x;parts.push(b);length+=b.length;};
+  const obj=(n,body)=>{offsets[n]=length;push(`${n} 0 obj\n`);body();push("\nendobj\n");};
+  const W=595.28,H=841.89,n=jpegs.length,pageIds=jpegs.map((_,i)=>3+i*3);
+  push("%PDF-1.4\n");
+  obj(1,()=>push("<< /Type /Catalog /Pages 2 0 R >>"));
+  obj(2,()=>push(`<< /Type /Pages /Count ${n} /Kids [${pageIds.map(id=>`${id} 0 R`).join(" ")}] >>`));
+  jpegs.forEach((j,i)=>{
+    const p=3+i*3,content=`q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    obj(p,()=>push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${p+2} 0 R >> >> /Contents ${p+1} 0 R >>`));
+    obj(p+1,()=>{push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);});
+    obj(p+2,()=>{push(`<< /Type /XObject /Subtype /Image /Width ${j.width} /Height ${j.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.bytes.length} >>\nstream\n`);push(j.bytes);push("\nendstream");});
+  });
+  const xref=length,count=3+n*3;
+  push(`xref\n0 ${count}\n0000000000 65535 f \n`);
+  for(let i=1;i<count;i++)push(`${String(offsets[i]).padStart(10,"0")} 00000 n \n`);
+  push(`trailer\n<< /Size ${count} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts,{type:"application/pdf"});
+}
+function ccCanvasJpeg(canvas){
+  const b64=canvas.toDataURL("image/jpeg",0.92).split(",")[1],bin=atob(b64),bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+  return {width:canvas.width,height:canvas.height,bytes};
+}
+function correctionCardPdfFilename(){
+  return `作業訂正圖卡-${String(data.class?.name||"班級").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"_").slice(0,40)}-${localDateString()}.pdf`;
+}
 function exportCorrectionCards(){
   const cards=correctionCardBuildCards();
   if(!cards.length){toast("目前的選擇沒有任何學生需要圖卡");return;}
-  closeCorrectionCardPrint();
-  const pages=correctionCardPages(cards).length;
-  const overlay=document.createElement("div");
-  overlay.id="ccPrintOverlay";overlay.setAttribute("role","dialog");overlay.setAttribute("aria-modal","true");overlay.setAttribute("aria-label","作業訂正圖卡列印預覽");
-  overlay.innerHTML=`<div class="ccp-toolbar"><button type="button" class="ccp-back" data-ccp="back">← 返回</button><span>共 ${cards.length} 張圖卡 · ${pages} 頁 A4。列印時請選 A4、直向、縮放 100%（不要「符合頁面」）。</span><button type="button" class="ccp-print" data-ccp="print">列印／儲存為 PDF</button></div>${correctionCardSheetsHtml(cards)}`;
-  overlay.addEventListener("click",e=>{const b=e.target.closest?.("[data-ccp]");if(!b)return;if(b.dataset.ccp==="back")closeCorrectionCardPrint();else window.print();});
-  const style=document.createElement("style");style.id="ccPrintStyle";style.textContent=CORRECTION_CARD_PRINT_CSS;
-  document.head.appendChild(style);document.body.appendChild(overlay);
-  document.documentElement.classList.add("ccp-open");
-  document.addEventListener("keydown",correctionCardPrintKey,true);
-  overlay.querySelector(".ccp-print")?.focus();
-}
-function correctionCardPrintKey(e){if(e.key==="Escape"&&document.getElementById("ccPrintOverlay")){e.preventDefault();e.stopPropagation();closeCorrectionCardPrint();}}
-// 返回：關閉預覽，回到匯出視窗（選項保留）
-function closeCorrectionCardPrint(){
-  const overlay=document.getElementById("ccPrintOverlay");
-  document.getElementById("ccPrintStyle")?.remove();
-  document.documentElement.classList.remove("ccp-open");
-  document.removeEventListener("keydown",correctionCardPrintKey,true);
-  if(overlay){overlay.remove();document.getElementById("ccExportBtn")?.focus();}
+  try{
+    const pages=correctionCardPages(cards);
+    const blob=ccBuildPdf(pages.map(p=>ccCanvasJpeg(ccDrawPage(p))));
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=url;link.download=correctionCardPdfFilename();
+    document.body.appendChild(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    toast(`已下載 PDF：${cards.length} 張圖卡，共 ${pages.length} 頁 A4`);
+  }catch(error){console.error("訂正圖卡 PDF 產生失敗",error);alert(`PDF 產生失敗：${error.message||error}`);}
 }
 document.getElementById("correctionCardBtn")?.addEventListener("click",openCorrectionCardExport);
