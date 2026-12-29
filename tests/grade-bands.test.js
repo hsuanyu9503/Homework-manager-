@@ -159,7 +159,7 @@ async function run(){
       const refs = [...html.matchAll(/(?:src|href)="([^"#?]+)(?:\?v=([^"]+))?"/g)].filter(m=>!/^(https?:|mailto:|data:)/.test(m[1]));
       check("[1] index.html 引用的本地資源都存在", refs.length>=2 && refs.every(m=>fs.existsSync(path.join(SITE_DIR,m[1]))), refs.map(m=>m[1]));
       check("[1] 沒有引用外部 CDN 或網路資源", !/<script[^>]+src="https?:|<link[^>]+href="https?:/i.test(html) && !/@import\s+url\(\s*["']?https?:/i.test(css));
-      { const ver = (js.match(/const APP_VERSION = "([0-9.]+)";/)||[])[1], expect = process.env.EXPECT_VERSION || "2.106";
+      { const ver = (js.match(/const APP_VERSION = "([0-9.]+)";/)||[])[1], expect = process.env.EXPECT_VERSION || "2.107";
         const badges = [...html.matchAll(/version-badge">v([0-9.]+)</g)].map(m=>m[1]), params = [...html.matchAll(/(?:style\.css|app\.js)\?v=([0-9.]+)"/g)].map(m=>m[1]);
         check(`[1] 版本標記一致為 ${expect}（APP_VERSION、徽章、快取參數）`, ver===expect && badges.length===2 && params.length===2 && [...badges,...params].every(v=>v===ver), {ver, badges, params}); }
       let depth=0, minDepth=0; for(const ch of css.replace(/\/\*[\s\S]*?\*\//g,"").replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g,"")){ if(ch==="{")depth++; else if(ch==="}"){depth--; minDepth=Math.min(minDepth,depth);} }
