@@ -1,4 +1,4 @@
-const APP_VERSION = "2.105";
+const APP_VERSION = "2.106";
 
 const STORAGE_KEY = "homeworkTrackerDataV2";
 const LEGACY_STORAGE_KEY = "homeworkTrackerDataV1";
@@ -5648,7 +5648,9 @@ function correctionCardDocument(cards){
 html,body{margin:0;background:#e9ebf0;color:#1d2939;font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .toolbar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:10px 16px;background:#fff;border-bottom:1px solid #d0d5dd}
 .toolbar button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:10px 16px;background:#6C63FF;color:#fff;cursor:pointer}
-.toolbar span{font-size:14px;color:#475467}
+.toolbar span{font-size:14px;color:#475467;flex:1;min-width:200px}
+.toolbar .back{background:#eef0ff;color:#4b45c6}
+.back-hint{margin:12px auto 0;max-width:194mm;padding:10px 14px;border-radius:10px;background:#fef0c7;color:#93370d;font-size:14px;font-weight:700}
 .sheet{width:194mm;height:281mm;margin:12px auto;padding:0;background:#fff;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;box-shadow:0 2px 10px rgba(0,0,0,.12)}
 .card{position:relative;padding:6mm 6mm 5mm;display:flex;flex-direction:column;overflow:hidden;border-right:.3mm dashed #98a2b3;border-bottom:.3mm dashed #98a2b3}
 .card:nth-child(2n){border-right:0}.card:nth-child(n+3){border-bottom:0}
@@ -5675,9 +5677,11 @@ footer{margin-top:2mm;font-size:8.5pt;color:#475467}
 .sign{display:flex;align-items:flex-end;gap:2mm;margin-bottom:2mm;font-size:10pt;color:#1d2939}.sign span{flex:1;border-bottom:.3mm solid #344054;height:6mm}
 .foot{display:flex;justify-content:space-between}
 .more{margin-bottom:1.5mm;font-size:9pt;font-weight:700;color:#b42318}
-@media print{html,body{background:#fff}.toolbar{display:none}.sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}}
+@media print{html,body{background:#fff}.toolbar,.back-hint{display:none!important}.sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}}
 </style></head><body>
-<div class="toolbar"><span>共 ${cards.length} 張圖卡 · ${pages.length} 頁 A4。列印時請選 A4、直向、縮放 100%（不要「符合頁面」）。</span><button type="button" onclick="window.print()">列印／儲存為 PDF</button></div>
+<div class="toolbar"><button type="button" class="back" onclick="goBack()">← 返回</button><span>共 ${cards.length} 張圖卡 · ${pages.length} 頁 A4。列印時請選 A4、直向、縮放 100%（不要「符合頁面」）。</span><button type="button" onclick="window.print()">列印／儲存為 PDF</button></div>
+<div id="backHint" class="back-hint" hidden>這個頁面無法自動關閉，請直接關閉此分頁，即可回到班級管理。</div>
+<script>function goBack(){try{window.close()}catch(e){}setTimeout(function(){if(window.closed)return;if(history.length>1){history.back();setTimeout(function(){document.getElementById("backHint").hidden=false},500)}else{document.getElementById("backHint").hidden=false}},300)}<\/script>
 ${body}
 </body></html>`;
 }

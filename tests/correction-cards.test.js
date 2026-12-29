@@ -116,7 +116,13 @@ async function run(){
       check("[1] 顯示備註；預設沒有簽名欄；卡片顯示班名", JSON.stringify(s1.notes)===JSON.stringify(["虛構備註：第 3 題"]) && c.every(x=>!x.sign) && s1.meta.includes("虛構訂正測試班"));
       check("[1] 姓名中的 <>& 以文字顯示", cardBy(c,"05").name==="虛構<學生>&5");
       fs.writeFileSync(path.join(OUT,"01-預設.html"), await popup.content());
-      await popup.close();
+      check("[1] 列印頁有「← 返回」按鈕", (await popup.textContent(".toolbar .back"))==="← 返回");
+      await popup.emulateMedia({media:"print"});
+      check("[1] 列印時不印出工具列與返回提示", !(await popup.isVisible(".toolbar")) && !(await popup.isVisible("#backHint")));
+      await popup.emulateMedia({media:"screen"});
+      await Promise.all([popup.waitForEvent("close",{timeout:5000}).catch(()=>null), popup.click(".toolbar .back")]);
+      check("[1] 按「返回」關閉列印頁，回到班級管理", popup.isClosed());
+      check("[1] 返回後原頁面仍在作業頁，匯出視窗仍可操作", await p.isVisible("#ccExportBtn"));
       check("[1] 匯出前後 localStorage 與記憶體資料完全相同", JSON.stringify(await snap())===JSON.stringify(before));
       check("[1] 沒有頁面錯誤", errs.length===0, errs);
       await ctx.close();
@@ -241,6 +247,16 @@ async function run(){
       const name = await p.evaluate(()=>window.__lastDownloadName);
       check("[6] 新視窗被阻擋：改為下載 .html 列印檔，檔名含班名與日期", /^作業訂正圖卡-虛構訂正測試班-\d{4}-\d{2}-\d{2}\.html$/.test(name), name);
       check("[6] 下載的列印檔內容完整", html.startsWith("<!DOCTYPE html>") && (html.match(/class="card( |")/g)||[]).length>0);
+      { const fp = await ctx.newPage(); await fp.goto("file://"+file); await fp.click(".toolbar .back");
+        await fp.waitForSelector("#backHint:not([hidden])",{timeout:3000}).catch(()=>null);
+        // Chromium 允許關閉只有一筆瀏覽紀錄的分頁；不允許關閉時（例如 Safari）應顯示提示
+        await fp.waitForTimeout(1000);
+        const closed = fp.isClosed(), left = !closed && !fp.url().startsWith("file:"), hint = !closed && !left && await fp.isVisible("#backHint");
+        check("[6] 從下載檔開啟時按「返回」：關閉分頁、回到上一頁，或顯示請關閉分頁的提示", closed || left || hint, {closed, left, hint}); if(!closed) await fp.close(); }
+      { const fp = await ctx.newPage(); await fp.goto("about:blank"); await fp.goto("file://"+file);
+        await fp.evaluate(()=>{ window.close = ()=>{}; history.back = ()=>{}; });
+        await fp.click(".toolbar .back"); await fp.waitForSelector("#backHint:not([hidden])",{timeout:3000}).catch(()=>null);
+        check("[6] 瀏覽器不允許關閉也無法返回時：顯示「請直接關閉此分頁」提示", await fp.isVisible("#backHint") && /請直接關閉此分頁/.test(await fp.textContent("#backHint"))); await fp.close(); }
       check("[6] 匯出前後資料完全相同", JSON.stringify(await snap())===JSON.stringify(before));
       await p.evaluate(()=>{ data.assignmentGroups=[]; data.groups=[]; });
       await p.click("#modalClose"); await p.click("#correctionCardBtn");
