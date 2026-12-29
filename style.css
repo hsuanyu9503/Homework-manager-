@@ -3461,3 +3461,21 @@ body.reminder-fullscreen-active{overflow:hidden!important}
   .grade-band-table thead th:nth-child(3){width:46%}
   .grade-band-actions .primary{width:100%}
 }
+
+/* v2.104: 作業訂正圖卡匯出視窗 */
+.correction-card-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.correction-card-options label{display:grid;gap:6px}
+.correction-card-checks,.correction-card-group-checks{display:flex;flex-wrap:wrap;gap:8px 16px}
+.correction-card-checks label,.correction-card-group-checks label,.correction-card-newpage{display:flex;align-items:center;gap:6px;font-size:14px}
+.correction-card-checks input,.correction-card-group-checks input,.correction-card-newpage input,.correction-card-assignment input{width:18px;height:18px;margin:0;flex:none}
+.correction-card-groups{display:grid;gap:8px;border:1px solid var(--line);border-radius:13px;padding:10px 12px}
+.correction-card-list-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.correction-card-list-head span{font-size:13px;color:var(--muted,#667085)}
+.correction-card-quick{display:flex;flex-wrap:wrap;gap:8px}
+.correction-card-assignment-list{display:grid;gap:6px;max-height:300px;overflow:auto}
+.correction-card-assignment{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:9px 12px;cursor:pointer}
+.correction-card-assignment.selected{border-color:#6C63FF;background:var(--primary-soft)}
+.correction-card-assignment.disabled{opacity:.5;cursor:default}
+.correction-card-assignment .cc-title{font-weight:700;min-width:0;overflow-wrap:anywhere}
+.correction-card-assignment .cc-date,.correction-card-assignment .cc-count{font-size:13px;color:var(--muted,#667085);white-space:nowrap}
+@media (max-width:520px){.correction-card-assignment{grid-template-columns:auto 1fr auto}.correction-card-assignment .cc-date{display:none}}
