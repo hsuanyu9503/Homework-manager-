@@ -1,4 +1,4 @@
-const APP_VERSION = "2.104";
+const APP_VERSION = "2.105";
 
 const STORAGE_KEY = "homeworkTrackerDataV2";
 const LEGACY_STORAGE_KEY = "homeworkTrackerDataV1";
@@ -5474,10 +5474,11 @@ window.addEventListener("storage",e=>{
 });
 if(__storageLoadUnsafe)showDataStorageWarning();
 
-// v2.104: 作業訂正圖卡匯出。每位學生一張卡，A4 一頁 4 張；可依小組排序、勾選要列出的作業並限制最多項數。
+// v2.104: 作業訂正圖卡匯出。每位學生一張卡，A4 一頁 4 張；可依小組排序。
+// v2.105: 改為每張卡列出該生自己需要處理的作業（每人最多 N 項）；作業清單改為可排除的篩選。
 // 只讀取班級資料，不呼叫 ensureRecord / normalizeAssignmentGroups，也不寫入任何儲存空間；選項只保留在本次開啟期間。
 const CORRECTION_CARD_MAX_ITEMS=12;
-let correctionCardOptions={max:5,includeMissing:false,showNote:true,signature:false,grouping:"none",newPagePerGroup:true,selected:null,groupIds:null};
+let correctionCardOptions={max:5,order:"oldest",includeMissing:true,showNote:true,signature:false,grouping:"none",newPagePerGroup:true,excluded:[],groupIds:null};
 function correctionCardStatuses(){return correctionCardOptions.includeMissing?["correction","missing"]:["correction"];}
 // 每個作業目前有幾位學生需要列出（只算名單中存在的學生）
 function correctionCardAssignments(){
@@ -5508,21 +5509,22 @@ function openCorrectionCardExport(){
   const o=correctionCardOptions;
   if(!correctionCardAvailableGroupings().some(g=>g.value===o.grouping))o.grouping="none";
   showModal("匯出作業訂正圖卡",`<div class="modal-form correction-card-export">
-    <div class="notice-box">每位學生一張圖卡，A4 直式一頁 4 張（2 × 2），沿虛線裁切。只列出勾選的作業中，該生為「待訂正」的項目（可另外勾選缺交）；沒有任何項目的學生不會產生圖卡。匯出不會修改班級資料。</div>
+    <div class="notice-box">每位學生一張圖卡，列出<strong>這位學生自己</strong>需要處理的作業；A4 直式一頁 4 張（2 × 2），沿虛線裁切。超過每人上限時，卡上會註明另有幾項未列出；沒有需要處理項目的學生不會產生圖卡。匯出不會修改班級資料。</div>
     <div class="correction-card-options">
-      <label><span>最多匯出幾項作業</span><input id="ccMax" type="number" min="1" max="${CORRECTION_CARD_MAX_ITEMS}" value="${o.max}" inputmode="numeric"></label>
+      <label><span>每人最多列出幾項</span><input id="ccMax" type="number" min="1" max="${CORRECTION_CARD_MAX_ITEMS}" value="${o.max}" inputmode="numeric"></label>
+      <label><span>超過上限時優先列出</span><select id="ccOrder"><option value="oldest" ${o.order==="oldest"?"selected":""}>較早的作業</option><option value="newest" ${o.order==="newest"?"selected":""}>較新的作業</option></select></label>
       <label><span>排列方式</span><select id="ccGrouping">${correctionCardAvailableGroupings().map(g=>`<option value="${g.value}" ${g.value===o.grouping?"selected":""}>${g.label}</option>`).join("")}</select></label>
     </div>
     <div class="correction-card-checks">
-      <label><input type="checkbox" id="ccIncludeMissing" ${o.includeMissing?"checked":""}> 同時列出缺交</label>
+      <label><input type="checkbox" id="ccIncludeMissing" ${o.includeMissing?"checked":""}> 列出缺交</label>
       <label><input type="checkbox" id="ccShowNote" ${o.showNote?"checked":""}> 顯示作業備註</label>
       <label><input type="checkbox" id="ccSignature" ${o.signature?"checked":""}> 加上家長簽名欄</label>
     </div>
     <div id="ccGroupBox"></div>
-    <div class="correction-card-list-head"><strong>選擇作業</strong><span id="ccSelectedInfo"></span></div>
+    <div class="correction-card-list-head"><strong>包含的作業</strong><span id="ccSelectedInfo"></span></div>
+    <div class="item-sub">預設全部包含；取消勾選的作業不會出現在任何人的圖卡上。</div>
     <div class="correction-card-quick">
-      <button type="button" class="secondary" data-cc-quick="newest">最新 <span class="cc-max-label"></span> 項</button>
-      <button type="button" class="secondary" data-cc-quick="oldest">最舊 <span class="cc-max-label"></span> 項</button>
+      <button type="button" class="secondary" data-cc-quick="all">全選</button>
       <button type="button" class="secondary" data-cc-quick="clear">全部取消</button>
     </div>
     <div id="ccAssignmentList" class="correction-card-assignment-list"></div>
@@ -5532,76 +5534,76 @@ function openCorrectionCardExport(){
   const root=document.querySelector(".correction-card-export");
   root.addEventListener("change",correctionCardOnChange);
   root.addEventListener("click",correctionCardOnClick);
-  correctionCardRenderLists(true);
+  correctionCardRenderLists(false);
 }
 function correctionCardClampMax(v){const n=Math.floor(Number(v));return Number.isFinite(n)?Math.max(1,Math.min(CORRECTION_CARD_MAX_ITEMS,n)):5;}
-// 依目前選項重畫作業清單與小組清單；reset 時重新預選最新的 N 項
-function correctionCardRenderLists(reset){
+function correctionCardRenderLists(){
   const o=correctionCardOptions,items=correctionCardAssignments(),ids=items.map(x=>String(x.a.id));
-  if(reset||!Array.isArray(o.selected))o.selected=ids.slice(0,o.max);
-  o.selected=o.selected.filter(id=>ids.includes(id)).slice(0,o.max);
-  document.querySelectorAll(".cc-max-label").forEach(el=>el.textContent=String(o.max));
+  if(!Array.isArray(o.excluded))o.excluded=[];
+  const excluded=new Set(o.excluded),included=ids.filter(id=>!excluded.has(id)).length;
   const list=document.getElementById("ccAssignmentList");
-  const full=o.selected.length>=o.max;
-  list.innerHTML=items.length?items.map(({a,count})=>{const id=String(a.id),on=o.selected.includes(id);
-    return `<label class="correction-card-assignment ${on?"selected":""} ${!on&&full?"disabled":""}"><input type="checkbox" data-cc-assignment="${escapeAttr(id)}" ${on?"checked":""} ${!on&&full?"disabled":""}><span class="cc-title">${escapeHtml(a.title||"未命名作業")}</span><span class="cc-date">${escapeHtml(formatDate(a.date||""))}</span><span class="cc-count">${count} 人</span></label>`}).join("")
+  list.innerHTML=items.length?items.map(({a,count})=>{const id=String(a.id),on=!excluded.has(id);
+    return `<label class="correction-card-assignment ${on?"selected":""}"><input type="checkbox" data-cc-assignment="${escapeAttr(id)}" ${on?"checked":""}><span class="cc-title">${escapeHtml(a.title||"未命名作業")}</span><span class="cc-date">${escapeHtml(formatDate(a.date||""))}</span><span class="cc-count">${count} 人</span></label>`}).join("")
     :`<div class="empty">目前沒有${o.includeMissing?"待訂正或缺交":"待訂正"}的作業。</div>`;
-  document.getElementById("ccSelectedInfo").textContent=`已選 ${o.selected.length} / 最多 ${o.max} 項（共 ${items.length} 項可選）`;
-  // 小組
+  document.getElementById("ccSelectedInfo").textContent=`包含 ${included} / ${items.length} 項`;
   const box=document.getElementById("ccGroupBox");
   if(o.grouping==="none"){box.innerHTML="";}
   else{
     const groups=correctionCardGroupList(o.grouping).filter(g=>g.studentIds.length);
     const all=[...groups.map(g=>g.id),"__ungrouped"];
-    if(!Array.isArray(o.groupIds)||reset)o.groupIds=all;
+    if(!Array.isArray(o.groupIds))o.groupIds=all;
     o.groupIds=o.groupIds.filter(id=>all.includes(id));
     box.innerHTML=`<div class="correction-card-groups"><div class="correction-card-list-head"><strong>要列印的小組</strong></div>
       <div class="correction-card-group-checks">${groups.map(g=>`<label><input type="checkbox" data-cc-group="${escapeAttr(g.id)}" ${o.groupIds.includes(g.id)?"checked":""}> ${escapeHtml(g.name)}</label>`).join("")}<label><input type="checkbox" data-cc-group="__ungrouped" ${o.groupIds.includes("__ungrouped")?"checked":""}> 未分組</label></div>
       <label class="correction-card-newpage"><input type="checkbox" id="ccNewPage" ${o.newPagePerGroup?"checked":""}> 每個小組從新的一頁開始（方便分組發放）</label></div>`;
   }
   const cards=correctionCardBuildCards();
-  const pages=correctionCardPages(cards).length;
-  document.getElementById("ccPreviewInfo").textContent=cards.length?`將產生 ${cards.length} 張圖卡，共 ${pages} 頁 A4。`:"目前的選擇沒有任何學生需要圖卡。";
+  const pages=correctionCardPages(cards).length,over=cards.filter(c=>c.more).length;
+  document.getElementById("ccPreviewInfo").textContent=cards.length?`將產生 ${cards.length} 張圖卡，共 ${pages} 頁 A4。${over?`其中 ${over} 位學生超過每人 ${o.max} 項，卡上會註明另有幾項。`:""}`:"目前的選擇沒有任何學生需要圖卡。";
   const btn=document.getElementById("ccExportBtn");if(btn)btn.disabled=!cards.length;
 }
 function correctionCardOnChange(e){
   const o=correctionCardOptions,t=e.target;
-  if(t.id==="ccMax"){o.max=correctionCardClampMax(t.value);t.value=String(o.max);correctionCardRenderLists(false);return;}
-  if(t.id==="ccGrouping"){o.grouping=t.value;o.groupIds=null;correctionCardRenderLists(false);return;}
-  if(t.id==="ccIncludeMissing"){o.includeMissing=t.checked;correctionCardRenderLists(false);return;}
+  if(t.id==="ccMax"){o.max=correctionCardClampMax(t.value);t.value=String(o.max);correctionCardRenderLists();return;}
+  if(t.id==="ccOrder"){o.order=t.value==="newest"?"newest":"oldest";correctionCardRenderLists();return;}
+  if(t.id==="ccGrouping"){o.grouping=t.value;o.groupIds=null;correctionCardRenderLists();return;}
+  if(t.id==="ccIncludeMissing"){o.includeMissing=t.checked;correctionCardRenderLists();return;}
   if(t.id==="ccShowNote"){o.showNote=t.checked;return;}
   if(t.id==="ccSignature"){o.signature=t.checked;return;}
-  if(t.id==="ccNewPage"){o.newPagePerGroup=t.checked;correctionCardRenderLists(false);return;}
+  if(t.id==="ccNewPage"){o.newPagePerGroup=t.checked;correctionCardRenderLists();return;}
   if(t.dataset.ccAssignment!==undefined){
-    const id=t.dataset.ccAssignment;
-    o.selected=o.selected.filter(x=>x!==id);
-    if(t.checked&&o.selected.length<o.max)o.selected.push(id);
-    correctionCardRenderLists(false);return;
+    const id=t.dataset.ccAssignment;o.excluded=o.excluded.filter(x=>x!==id);if(!t.checked)o.excluded.push(id);
+    correctionCardRenderLists();return;
   }
   if(t.dataset.ccGroup!==undefined){
     const id=t.dataset.ccGroup;o.groupIds=o.groupIds.filter(x=>x!==id);if(t.checked)o.groupIds.push(id);
-    correctionCardRenderLists(false);
+    correctionCardRenderLists();
   }
 }
 function correctionCardOnClick(e){
   const q=e.target.closest?.("[data-cc-quick]");
-  if(q){const o=correctionCardOptions,ids=correctionCardAssignments().map(x=>String(x.a.id));
-    o.selected=q.dataset.ccQuick==="newest"?ids.slice(0,o.max):q.dataset.ccQuick==="oldest"?ids.slice(-o.max).reverse():[];
-    correctionCardRenderLists(false);return;}
+  if(q){correctionCardOptions.excluded=q.dataset.ccQuick==="clear"?correctionCardAssignments().map(x=>String(x.a.id)):[];correctionCardRenderLists();return;}
   if(e.target.closest?.("#ccExportBtn"))exportCorrectionCards();
 }
-// 依選項組出圖卡資料：[{student, group, items:[{a, r}]}]，作業依日期由舊到新
+// 每位學生各自的圖卡：[{student, group, items:[{a, r}], total, more}]
+// 先依「優先列出」取前 N 項，卡上再依日期由舊到新顯示
 function correctionCardBuildCards(){
-  const o=correctionCardOptions,statuses=new Set(correctionCardStatuses());
-  const chosen=(o.selected||[]).map(id=>(data.assignments||[]).find(a=>String(a.id)===id)).filter(Boolean)
-    .sort((x,y)=>String(x.date||"").localeCompare(String(y.date||""))||String(x.title||"").localeCompare(String(y.title||""),"zh-Hant"));
-  if(!chosen.length)return [];
-  const recordOf=new Map();
-  for(const r of data.records||[])recordOf.set(`${r.assignmentId}\u0000${r.studentId}`,r);
+  const o=correctionCardOptions,statuses=new Set(correctionCardStatuses()),excluded=new Set((o.excluded||[]).map(String));
+  const byDate=(x,y)=>String(x.a.date||"").localeCompare(String(y.a.date||""))||String(x.a.title||"").localeCompare(String(y.a.title||""),"zh-Hant");
+  const assignmentById=new Map((data.assignments||[]).filter(a=>!excluded.has(String(a.id))).map(a=>[String(a.id),a]));
+  const itemsByStudent=new Map();
+  for(const r of data.records||[]){
+    if(!statuses.has(r.status))continue;
+    const a=assignmentById.get(String(r.assignmentId));if(!a)continue;
+    const k=String(r.studentId);if(!itemsByStudent.has(k))itemsByStudent.set(k,[]);
+    if(!itemsByStudent.get(k).some(x=>x.a===a))itemsByStudent.get(k).push({a,r});
+  }
   const students=[...(data.students||[])].sort((a,b)=>(Number(a.number)||0)-(Number(b.number)||0));
   const cardFor=(s,group)=>{
-    const items=chosen.map(a=>({a,r:recordOf.get(`${a.id}\u0000${s.id}`)})).filter(x=>x.r&&statuses.has(x.r.status));
-    return items.length?{student:s,group,items}:null;
+    const all=(itemsByStudent.get(String(s.id))||[]).slice().sort(byDate);
+    if(!all.length)return null;
+    const picked=(o.order==="newest"?all.slice(-o.max):all.slice(0,o.max)).sort(byDate);
+    return {student:s,group,items:picked,total:all.length,more:all.length-picked.length};
   };
   if(o.grouping==="none")return students.map(s=>cardFor(s,null)).filter(Boolean);
   const groups=correctionCardGroupList(o.grouping).filter(g=>g.studentIds.length),inGroup=new Set(groups.flatMap(g=>g.studentIds)),cards=[];
@@ -5632,9 +5634,9 @@ function correctionCardDocument(cards){
     const s=c.student,n=c.items.length,dense=n>8?" dense":n>5?" medium":"";
     return `<article class="card${dense}">
       <header><div class="kind">作業訂正單</div><div class="meta">${escapeHtml(className)}${c.group?` · ${escapeHtml(c.group.name)}`:""}</div></header>
-      <div class="student"><span class="no">${escapeHtml(String(s.number??"").padStart(2,"0"))}</span><span class="name">${escapeHtml(s.name||"")}</span><span class="total">共 ${n} 項</span></div>
+      <div class="student"><span class="no">${escapeHtml(String(s.number??"").padStart(2,"0"))}</span><span class="name">${escapeHtml(s.name||"")}</span><span class="total">${c.more?`共 ${c.total} 項，列出 ${n} 項`:`共 ${n} 項`}</span></div>
       <ol class="items">${c.items.map(({a,r})=>`<li><span class="box"></span><span class="body"><span class="title">${escapeHtml(a.title||"未命名作業")}</span>${o.showNote&&r.note?`<span class="note">${escapeHtml(r.note)}</span>`:""}</span><span class="date">${escapeHtml(formatDate(a.date||""))}</span>${o.includeMissing?`<span class="st ${r.status}">${statusLabel[r.status]||""}</span>`:""}</li>`).join("")}</ol>
-      <footer>${o.signature?`<div class="sign">家長簽名：<span></span></div>`:""}<div class="foot"><span>完成後打勾，交給老師</span><span>${escapeHtml(today)}</span></div></footer>
+      <footer>${o.signature?`<div class="sign">家長簽名：<span></span></div>`:""}${c.more?`<div class="more">另有 ${c.more} 項未列出，請向老師確認</div>`:""}<div class="foot"><span>完成後打勾，交給老師</span><span>${escapeHtml(today)}</span></div></footer>
     </article>`;
   };
   const pages=correctionCardPages(cards);
@@ -5672,6 +5674,7 @@ header{display:flex;justify-content:space-between;align-items:baseline;gap:3mm;b
 footer{margin-top:2mm;font-size:8.5pt;color:#475467}
 .sign{display:flex;align-items:flex-end;gap:2mm;margin-bottom:2mm;font-size:10pt;color:#1d2939}.sign span{flex:1;border-bottom:.3mm solid #344054;height:6mm}
 .foot{display:flex;justify-content:space-between}
+.more{margin-bottom:1.5mm;font-size:9pt;font-weight:700;color:#b42318}
 @media print{html,body{background:#fff}.toolbar{display:none}.sheet{margin:0;box-shadow:none;break-after:page;page-break-after:always}.sheet:last-child{break-after:auto;page-break-after:auto}}
 </style></head><body>
 <div class="toolbar"><span>共 ${cards.length} 張圖卡 · ${pages.length} 頁 A4。列印時請選 A4、直向、縮放 100%（不要「符合頁面」）。</span><button type="button" onclick="window.print()">列印／儲存為 PDF</button></div>
